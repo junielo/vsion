@@ -182,9 +182,18 @@ class GeminiVisionLocalizer:
         return self._client
 
     @staticmethod
-    def _encode_png(image: Image.Image) -> bytes:
+    def encode_image_for_gemini(
+        image: Image.Image,
+        max_width: int = 1280,
+        quality: int = 78,
+    ) -> bytes:
+        """Downscale to <=1280px wide and JPEG-compress for fast Gemini Vision upload."""
+        rgb = image.convert("RGB")
+        if rgb.width > max_width:
+            new_h = max(1, round(rgb.height * (max_width / float(rgb.width))))
+            rgb = rgb.resize((max_width, new_h), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
-        image.convert("RGB").save(buf, format="PNG")
+        rgb.save(buf, format="JPEG", quality=quality, optimize=True)
         return buf.getvalue()
 
     @staticmethod
@@ -241,8 +250,8 @@ class GeminiVisionLocalizer:
             "Set is_destructive=true only for high-impact actions like Submit, Send, Delete, or Purchase."
         )
         img_part = types.Part.from_bytes(
-            data=self._encode_png(screenshot),
-            mime_type="image/png",
+            data=self.encode_image_for_gemini(screenshot),
+            mime_type="image/jpeg",
         )
         response = client.models.generate_content(
             model=self.model,
@@ -285,8 +294,8 @@ class GeminiVisionLocalizer:
             "Coordinates in box_2d MUST be integers on a 0 to 1000 scale."
         )
         img_part = types.Part.from_bytes(
-            data=self._encode_png(annotated_screenshot),
-            mime_type="image/png",
+            data=self.encode_image_for_gemini(annotated_screenshot),
+            mime_type="image/jpeg",
         )
         response = client.models.generate_content(
             model=self.model,

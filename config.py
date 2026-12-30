@@ -21,7 +21,7 @@ SETTINGS_PATH: Path = BASE_DIR / "settings.json"
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GEMINI_STT_MODEL: str = os.getenv("VSION_STT_MODEL", "gemini-transcribe-1")
 GEMINI_ORCHESTRATOR_MODEL: str = os.getenv("VSION_ORCHESTRATOR_MODEL", "gemini-3.8-flash")
-GEMINI_VISION_MODEL: str = os.getenv("VSION_VISION_MODEL", "gemini-3.8-flash")
+GEMINI_VISION_MODEL: str = os.getenv("VSION_VISION_MODEL", "gemini-3.5-flash-lite")
 GEMINI_TEXT_EMBEDDING_MODEL: str = os.getenv("VSION_TEXT_EMBEDDING_MODEL", "gemini-embedding-001")
 GEMINI_IMAGE_EMBEDDING_MODEL: str = os.getenv("VSION_IMAGE_EMBEDDING_MODEL", "gemini-embedding-2-preview")
 

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-import io
 import logging
 import re
 import threading
@@ -60,6 +60,7 @@ class _OrchestratorState:
     history: list[str] = field(default_factory=list)
     paused_reason: str | None = None
     pending_action: PendingConfirmedAction | None = None
+    cached_goal_hits: list | None = None
 
 
 _CONTINUE_PATTERN = re.compile(r"\b(continue|resume|proceed|go ahead|done)\b", re.IGNORECASE)
@@ -249,37 +250,57 @@ class GeminiOrchestrator:
         ]
 
     def _dual_search_context(self, goal: str, image: Image.Image) -> str:
-        """Run Goal Search (Text) + State Search (Image) and format known elements for Gemini."""
+        """Run cached Goal Search (Text) + parallel State Search (Image) for fast context."""
         lines: list[str] = []
-        try:
-            text_hits = self.chroma.search_goals_by_text(goal, top_k=5)
-            if text_hits:
-                lines.append("Goal Search (Text) memory hits:")
-                for h in text_hits:
-                    eid = h.metadata.get("element_id") or ""
-                    sid = h.metadata.get("screen_id") or ""
-                    lines.append(
-                        f"- [{h.metadata.get('record_type')}] screen_id={sid} element_id={eid} "
-                        f"(dist={h.distance:.2f}): {h.document}"
-                    )
-        except Exception as exc:
-            logger.debug("Goal Search skipped: %s", exc)
 
-        try:
-            img_hits = self.chroma.search_states_by_image(image, top_k=3)
-            if img_hits:
-                lines.append("State Search (Image) matching trained screens:")
-                for h in img_hits:
-                    sid = h.metadata.get("screen_id") or ""
-                    lines.append(f"- screen_id={sid} (dist={h.distance:.2f}): {h.document}")
-                    if sid:
-                        elems = self.sqlite.list_elements_for_screen(sid, approved_only=True)
-                        for el in elems:
-                            lines.append(
-                                f"    * trained element_id={el.id} ({el.action_type}): {el.description}"
-                            )
-        except Exception as exc:
-            logger.debug("State Search skipped: %s", exc)
+        def _fetch_text():
+            try:
+                return self.chroma.search_goals_by_text(goal, top_k=5)
+            except Exception as exc:
+                logger.debug("Goal Search skipped: %s", exc)
+                return []
+
+        def _fetch_image():
+            try:
+                return self.chroma.search_states_by_image(image, top_k=3)
+            except Exception as exc:
+                logger.debug("State Search skipped: %s", exc)
+                return []
+
+        if self._state.cached_goal_hits is None:
+            # Step 1: run Goal Search + State Search concurrently
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_text = pool.submit(_fetch_text)
+                f_img = pool.submit(_fetch_image)
+                text_hits = f_text.result()
+                img_hits = f_img.result()
+            self._state.cached_goal_hits = text_hits
+        else:
+            # Steps 2..N: reuse cached Goal Search, only refresh State Search
+            text_hits = self._state.cached_goal_hits
+            img_hits = _fetch_image()
+
+        if text_hits:
+            lines.append("Goal Search (Text) memory hits:")
+            for h in text_hits:
+                eid = h.metadata.get("element_id") or ""
+                sid = h.metadata.get("screen_id") or ""
+                lines.append(
+                    f"- [{h.metadata.get('record_type')}] screen_id={sid} element_id={eid} "
+                    f"(dist={h.distance:.2f}): {h.document}"
+                )
+
+        if img_hits:
+            lines.append("State Search (Image) matching trained screens:")
+            for h in img_hits:
+                sid = h.metadata.get("screen_id") or ""
+                lines.append(f"- screen_id={sid} (dist={h.distance:.2f}): {h.document}")
+                if sid:
+                    elems = self.sqlite.list_elements_for_screen(sid, approved_only=True)
+                    for el in elems:
+                        lines.append(
+                            f"    * trained element_id={el.id} ({el.action_type}): {el.description}"
+                        )
 
         return "\n".join(lines) if lines else "No trained screens or UI elements in memory yet."
 
@@ -294,9 +315,8 @@ class GeminiOrchestrator:
         from google.genai import types
 
         client = self._get_client()
-        buf = io.BytesIO()
-        frame.image.convert("RGB").save(buf, format="PNG")
-        img_part = types.Part.from_bytes(data=buf.getvalue(), mime_type="image/png")
+        jpeg_bytes = GeminiVisionLocalizer.encode_image_for_gemini(frame.image)
+        img_part = types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg")
 
         history_str = "\n".join(f"{i+1}. {h}" for i, h in enumerate(history)) or "(none yet)"
         prompt = (
@@ -614,6 +634,15 @@ class GeminiOrchestrator:
                 press_enter = bool(args.get("press_enter", True))
                 reason = str(args.get("reason") or "")
 
+                # If Gemini omitted element_id, check top semantic memory hits for a Tier 1 OpenCV match first
+                if elem_id is None and self._state.cached_goal_hits:
+                    desc_tokens = set(target_desc.lower().split())
+                    for hit in self._state.cached_goal_hits:
+                        cand_id = str(hit.metadata.get("element_id") or "").strip()
+                        if cand_id and (desc_tokens & set(hit.document.lower().split())):
+                            elem_id = cand_id
+                            break
+
                 located = self.locator.locate(
                     screenshot=frame.image,
                     description=target_desc,
@@ -642,7 +671,7 @@ class GeminiOrchestrator:
                     return OrchestratorResult(
                         status="awaiting_confirm",
                         message=(
-                            f"[{tag}] I want to {verb} '{located.bbox.label or target_desc}'.\n"
+                            f"[{tag} • Tier 2 Gemini Vision] I want to {verb} '{located.bbox.label or target_desc}'.\n"
                             "Say 'Yes' (or click ✓ Approve & Run) to save it to memory & execute, "
                             "or correct the purple highlight by voice."
                         ),
@@ -660,7 +689,7 @@ class GeminiOrchestrator:
                     press_enter=press_enter,
                     label=f"OpenCV ✓ {located.description[:24]}",
                 )
-                desc = f"Tier-1 {action_kind} '{located.description}'" + (
+                desc = f"⚡ Tier 1 OpenCV (score={located.confidence:.2f}) {action_kind} '{located.description}'" + (
                     f" ({text_val!r})" if action_kind == "type" else ""
                 )
                 self._state.history.append(desc)
