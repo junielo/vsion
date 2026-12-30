@@ -1,0 +1,17 @@
+# VSion (Windows Screen "Eye") — Python Dependencies
+# Milestone 1: Desktop Shell, Screen Capture & Global Hotkey
+PySide6>=6.7.0
+mss>=9.0.1
+Pillow>=10.3.0
+python-dotenv>=1.0.1
+
+# Milestone 2: Voice Input (Gemini Transcribe 1) & Click-Through Overlay
+google-genai>=3.8.0
+sounddevice>=0.4.6
+numpy>=1.26.0
+
+# Milestone 3–5: Vision, Automation & Hybrid Memory
+# (Uncomment as you progress through Milestones 3–5)
+# opencv-python>=4.9.0
+# pyautogui>=0.9.54
+# chromadb>=0.5.0
