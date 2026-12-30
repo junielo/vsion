@@ -101,7 +101,10 @@ class FloatingBar(QWidget):
     stop_clicked = Signal()             # Emergency kill switch / cancel recording
     monitor_changed = Signal(int)       # Emits newly selected monitor index
     mic_changed = Signal(int, str)      # Emits (device_index, device_name)
+    chat_toggled = Signal(bool)         # Show/hide Conversation & Teaching Drawer
+    training_toggled = Signal(bool)     # Enter/exit HITL Training Mode
     memory_clicked = Signal()           # Opens hidden Memory Manager (Milestone 5)
+    moved = Signal()                    # Emitted when dragged so drawer follows
     close_requested = Signal()          # Clean application exit
 
     def __init__(
@@ -250,6 +253,27 @@ class FloatingBar(QWidget):
         self._mic_combo.currentIndexChanged.connect(self._on_mic_index_changed)
         layout.addWidget(self._mic_combo)
 
+        # Conversation drawer toggle button
+        self._chat_btn = QPushButton("💬")
+        self._chat_btn.setObjectName("chatBtn")
+        self._chat_btn.setCheckable(True)
+        self._chat_btn.setFixedSize(30, 28)
+        self._chat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._chat_btn.setToolTip("Show/hide VSion Conversation")
+        self._chat_btn.toggled.connect(self.chat_toggled.emit)
+        layout.addWidget(self._chat_btn)
+
+        # Training Mode toggle button (hidden — Gemini Vision + tool calling auto-trains on the fly)
+        self._train_btn = QPushButton("🎓")
+        self._train_btn.setObjectName("trainBtn")
+        self._train_btn.setCheckable(True)
+        self._train_btn.setFixedSize(30, 28)
+        self._train_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._train_btn.setToolTip("Toggle HITL Training Mode")
+        self._train_btn.toggled.connect(self.training_toggled.emit)
+        self._train_btn.hide()
+        layout.addWidget(self._train_btn)
+
         # Memory Icon button
         self._memory_btn = QPushButton("🧠")
         self._memory_btn.setObjectName("iconBtn")
@@ -315,6 +339,16 @@ class FloatingBar(QWidget):
         current = self.selected_monitor_index
         self._monitors = monitors
         self._populate_monitors(monitors, selected_index=current)
+
+    def set_chat_open(self, is_open: bool) -> None:
+        self._chat_btn.blockSignals(True)
+        self._chat_btn.setChecked(is_open)
+        self._chat_btn.blockSignals(False)
+
+    def set_training_active(self, active: bool) -> None:
+        self._train_btn.blockSignals(True)
+        self._train_btn.setChecked(active)
+        self._train_btn.blockSignals(False)
 
     def push_audio_level(self, level: float) -> None:
         """Update the live waveform graph with the latest mic amplitude [0.0, 1.0]."""
@@ -425,6 +459,7 @@ class FloatingBar(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._drag_offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.move(event.globalPosition().toPoint() - self._drag_offset)
+            self.moved.emit()
             event.accept()
         else:
             super().mouseMoveEvent(event)
@@ -514,15 +549,25 @@ class FloatingBar(QWidget):
                 border: 1px solid #475569;
                 min-width: 240px;
             }
-            QPushButton#iconBtn {
+            QPushButton#iconBtn, QPushButton#trainBtn, QPushButton#chatBtn {
                 background-color: rgba(51, 65, 85, 180);
                 color: #E2E8F0;
                 border-radius: 12px;
                 padding: 0px;
                 font-size: 13px;
             }
-            QPushButton#iconBtn:hover {
+            QPushButton#iconBtn:hover, QPushButton#trainBtn:hover, QPushButton#chatBtn:hover {
                 background-color: rgba(71, 85, 105, 220);
+            }
+            QPushButton#chatBtn:checked {
+                background-color: #2563EB;
+                color: #FFFFFF;
+                border: 1px solid #60A5FA;
+            }
+            QPushButton#trainBtn:checked {
+                background-color: #7E22CE;
+                color: #FFFFFF;
+                border: 1px solid #C084FC;
             }
             QPushButton#closeBtn {
                 background-color: transparent;

@@ -10,8 +10,9 @@ google-genai>=3.8.0
 sounddevice>=0.4.6
 numpy>=1.26.0
 
-# Milestone 3–5: Vision, Automation & Hybrid Memory
-# (Uncomment as you progress through Milestones 3–5)
-# opencv-python>=4.9.0
-# pyautogui>=0.9.54
-# chromadb>=0.5.0
+# Milestone 3: Local Hybrid Memory (SQLite + ChromaDB)
+chromadb>=0.5.0
+
+# Milestone 4: 3-Tier OpenCV Locator & Desktop Automation
+opencv-python>=4.9.0
+pyautogui>=0.9.54
